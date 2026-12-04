@@ -1,127 +1,115 @@
 #!/usr/bin/env python3
-# managed-by: vgi-starters (edit upstream in shared/, then run tools/render.py)
-"""A tiny, dependency-free paginated JSON API used by the tests.
-
-``fetch_items`` (the example REST table function) is tested against this
-server, so the suite stays deterministic and runs offline.
-
-Endpoints
----------
-``GET /items?page=<n>&page_size=<m>``
-    Returns ``{"items": [...], "next_page": <n+1 or null>}`` over a fixed set
-    of 25 items.
-``GET /health``
-    Returns ``{"status": "ok"}``.
-
-Behaviour switches
-------------------
-* ``MOCK_API_TOKEN`` env var: if set, every ``/items`` request must send
-  ``Authorization: Bearer <token>`` or it gets a 401.
-* ``MOCK_API_FLAKY=1`` env var (or ``?flaky=1``): the first request for each
-  page returns ``429`` with ``Retry-After: 0``, exercising the client's retry
-  path.
-
-Usage::
-
-    python3 test/mock_api/server.py            # prints PORT:<n> once listening
-    python3 test/mock_api/server.py --port 8765
-"""
-
-from __future__ import annotations
-
-import argparse
+"""Authored RDAP and IANA-shaped fixture site. No real registration records."""
 import contextlib
+import gzip
 import json
-import os
-import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import unquote, urlsplit
 
-CATEGORIES = ("hardware", "software", "service")
+REQUESTS = []
+LOCK = threading.Lock()
 
-ITEMS = [
-    {
-        "id": i,
-        "name": f"item-{i:02d}",
-        "category": CATEGORIES[i % 3],
-        "price": round(1.5 * i, 2),
-    }
-    for i in range(1, 26)
-]
 
-_flaky_seen: set[tuple[int, int]] = set()
-_flaky_lock = threading.Lock()
+def contact(handle, roles, nested=None):
+    return {"objectClassName": "entity", "handle": handle, "roles": roles,
+            "vcardArray": ["vcard", [["version", {}, "text", "4.0"],
+                ["fn", {}, "text", "Example Network Operations"],
+                ["org", {}, "text", ["Example Network", "Operations"]],
+                ["email", {"type": "work"}, "text", "abuse@example.test"],
+                ["email", {}, "text", "security@example.test"],
+                ["tel", {}, "uri", "tel:+1-202-555-0100"]]], "entities": nested or []}
+
+
+def document(kind, resource):
+    doc = {"rdapConformance": ["rdap_level_0"], "objectClassName": kind,
+           "handle": "EXAMPLE-" + resource, "status": ["active"],
+           "events": [{"eventAction": "registration", "eventDate": "2020-01-02T03:04:05.123456Z"},
+                      {"eventAction": "last changed", "eventDate": "2026-06-01T01:00:00+01:00"}],
+           "entities": [contact("ORG-EXAMPLE", ["registrant"], [contact("ABUSE-EXAMPLE", ["abuse"])])],
+           "notices": [{"title": "Synthetic fixture", "description": ["Authored for tests; no real personal records."]}]}
+    if kind == "domain":
+        doc.update(ldhName=resource, nameservers=[{"objectClassName": "nameserver", "ldhName": "ns1.example.test", "ipAddresses": {"v4": ["192.0.2.53"], "v6": ["2001:db8::53"]}}])
+        doc["entities"].append(contact("REGISTRAR-EXAMPLE", ["registrar"]))
+        doc["events"].append({"eventAction": "expiration", "eventDate": "2027-01-02T03:04:05Z"})
+    elif kind == "ip network":
+        v6 = ":" in resource
+        doc.update(name="EXAMPLE-NETWORK", type="ALLOCATED", country="ZZ", ipVersion="v6" if v6 else "v4",
+                   startAddress="2001:db8::" if v6 else "192.0.2.0", endAddress="2001:db8:ffff:ffff:ffff:ffff:ffff:ffff" if v6 else "192.0.2.255")
+    else:
+        doc.update(name="EXAMPLE-AS", country="ZZ", startAutnum=int(resource), endAutnum=int(resource))
+    if resource == "empty.test": doc.update(entities=[], nameservers=[], events=[])
+    if resource == "redacted.test":
+        doc["redacted"] = [{"name": {"type": "Registrant Name"}, "method": "removal"}]
+        doc["entities"] = [{"objectClassName": "entity", "handle": "PRIVATE", "roles": ["registrant"], "redacted": [{"method": "removal"}]}]
+    return doc
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Serve ``/items`` pages and ``/health``."""
+    protocol_version = "HTTP/1.1"
 
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib signature
-        """Log to stderr only, so stdout carries nothing except the ``PORT:`` line."""
-        sys.stderr.write("mock_api: " + (format % args) + "\n")
+    def handle(self):
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError): super().handle()
 
-    def _send(self, status: int, body: object, headers: dict[str, str] | None = None) -> None:
-        payload = json.dumps(body).encode()
+    def log_message(self, *_): pass
+
+    def send(self, status, data=b"", headers=None):
+        if not isinstance(data, bytes): data = json.dumps(data).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
+        self.send_header("Content-Type", "application/rdap+json")
+        self.send_header("Content-Length", str(len(data)))
+        for key, value in (headers or {}).items(): self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(payload)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError): self.wfile.write(data)
 
-    def do_GET(self) -> None:
-        """Handle GET requests."""
-        url = urlparse(self.path)
-        if url.path == "/health":
-            self._send(200, {"status": "ok"})
-            return
-        if url.path != "/items":
-            self._send(404, {"error": "not found"})
-            return
-
-        token = os.environ.get("MOCK_API_TOKEN")
-        if token and self.headers.get("Authorization") != f"Bearer {token}":
-            self._send(401, {"error": "missing or invalid bearer token"})
-            return
-
-        query = parse_qs(url.query)
-        try:
-            page = int(query.get("page", ["1"])[0])
-            page_size = int(query.get("page_size", ["10"])[0])
-        except ValueError:
-            self._send(400, {"error": "page and page_size must be integers"})
-            return
-        if page < 1 or not 1 <= page_size <= 1000:
-            self._send(400, {"error": "page must be >= 1 and page_size in [1, 1000]"})
-            return
-
-        if os.environ.get("MOCK_API_FLAKY") == "1" or query.get("flaky", ["0"])[0] == "1":
-            with _flaky_lock:
-                key = (page, page_size)
-                if key not in _flaky_seen:
-                    _flaky_seen.add(key)
-                    self._send(429, {"error": "slow down"}, {"Retry-After": "0"})
-                    return
-
-        start = (page - 1) * page_size
-        chunk = ITEMS[start : start + page_size]
-        next_page = page + 1 if start + page_size < len(ITEMS) else None
-        self._send(200, {"items": chunk, "next_page": next_page})
-
-
-def main() -> None:
-    """Start the server and print ``PORT:<n>`` once it is listening."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=0)
-    args = parser.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"PORT:{server.server_address[1]}", flush=True)
-    with contextlib.suppress(KeyboardInterrupt):
-        server.serve_forever()
+    def do_GET(self):
+        path = unquote(urlsplit(self.path).path)
+        if path == "/__requests":
+            with LOCK: records = list(REQUESTS)
+            return self.send(200, records)
+        with LOCK:
+            REQUESTS.append({"path": path, "time": time.monotonic(), "if_none_match": self.headers.get("If-None-Match"), "authorization": self.headers.get("Authorization")})
+            hits = sum(r["path"] == path for r in REQUESTS)
+        base = "http://127.0.0.1:" + str(self.server.server_address[1])
+        if path.startswith("/bootstrap/"):
+            kind = path.rsplit("/", 1)[-1].removesuffix(".json")
+            keys = {"dns": [(["test"], "/rdap/"), (["specific.test"], "/specific/")],
+                    "ipv4": [(["192.0.0.0/8"], "/wide/"), (["192.0.2.0/24"], "/rdap/"), (["192.0.2.128/25"], "/narrow/")],
+                    "ipv6": [(["2001:db8::/32"], "/rdap/")],
+                    "asn": [(["0-4294967295"], "/wide/"), (["64512-65534"], "/rdap/")]}.get(kind)
+            if keys is None: return self.send(404)
+            if self.headers.get("If-None-Match") == '"bootstrap-v1"': return self.send(304, headers={"ETag": '"bootstrap-v1"'})
+            return self.send(200, {"version": "1.0", "publication": "2026-12-01T00:00:00Z", "services": [[key, [base + suffix]] for key, suffix in keys]}, {"ETag": '"bootstrap-v1"'})
+        parts = path.strip("/").split("/", 2)
+        if len(parts) != 3 or parts[0] not in ("rdap", "wide", "narrow", "specific"): return self.send(404)
+        kind, resource = parts[1:]
+        if resource == "missing.test": return self.send(404)
+        if resource == "redirect.test": return self.send(302, headers={"Location": "/rdap/domain/healthy.test"})
+        if resource in ("loop.test", "loop2.test"): return self.send(302, headers={"Location": "/rdap/domain/" + ("loop2.test" if resource == "loop.test" else "loop.test")})
+        if resource == "blocked.test": return self.send(302, headers={"Location": "http://127.0.0.1:9/private"})
+        if resource == "retry.test" and hits == 1: return self.send(429, headers={"Retry-After": "0.15"})
+        if resource == "always429.test": return self.send(429, headers={"Retry-After": "120"})
+        if resource == "always503.test": return self.send(503, headers={"Retry-After": "0"})
+        if resource == "slow.test": time.sleep(2)
+        if resource == "shared-slow.test": time.sleep(0.35)
+        if resource == "malformed.test": return self.send(200, b"{invalid")
+        if resource == "bomb.test": return self.send(200, gzip.compress(b"x" * 3000000), {"Content-Encoding": "gzip"})
+        if resource == "too-big.test": return self.send(200, b"x" * 3000000)
+        if self.headers.get("If-None-Match") == '"fixture-v1"' and resource != "no-store.test":
+            return self.send(304, headers={"ETag": '"fixture-v1"', **({"Cache-Control": "no-store"} if resource == "policy-change.test" else {})})
+        body = document("ip network" if kind == "ip" else kind, resource)
+        if resource == "wrong.test": body["objectClassName"] = "entity"
+        headers = {"ETag": '"fixture-v1"', "Cache-Control": "no-store" if resource == "no-store.test" else "max-age=3600"}
+        if resource == "aged.test": headers["Age"] = "3600"
+        if resource == "gzip.test":
+            headers["Content-Encoding"] = "gzip"
+            body = gzip.compress(json.dumps(body).encode())
+        self.send(200, body, headers)
 
 
 if __name__ == "__main__":
-    main()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    print(f"PORT:{server.server_address[1]}", flush=True)
+    with contextlib.suppress(KeyboardInterrupt): server.serve_forever()

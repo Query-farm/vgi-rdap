@@ -4,13 +4,13 @@
 #   The health check uses HEAD /health: hosted mode leaves only that open without a Pass.)
 #   docker run -p 8000:8000 IMAGE         -> HTTP on $PORT (default 8000; GET /health)
 #   docker run -i IMAGE stdio             -> stdio worker, for DuckDB on the same host
-FROM oven/bun:1.3-slim
+FROM oven/bun:1.3.14-slim
 
 ARG VERSION=0.0.0
 ARG GIT_COMMIT=unknown
-LABEL org.opencontainers.image.title="vgi-starter-worker" \
+LABEL org.opencontainers.image.title="vgi-rdap-worker" \
       org.opencontainers.image.description="A VGI worker for DuckDB" \
-      org.opencontainers.image.source="https://github.com/Query-farm/vgi-starter-typescript" \
+      org.opencontainers.image.source="https://github.com/Query-farm/vgi-rdap" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${GIT_COMMIT}" \
       org.opencontainers.image.licenses="0BSD"
@@ -20,7 +20,7 @@ WORKDIR /app
 
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
-COPY tsconfig.json README.md LICENSE ./
+COPY tsconfig.json README.md LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt ./
 COPY src ./src
 COPY bin ./bin
 

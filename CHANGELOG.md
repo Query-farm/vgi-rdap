@@ -1,7 +1,13 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 — 2026-12-04
 
-Initial worker generated from the VGI starter template.
-
-Targets: @query-farm/vgi 0.52 · VGI protocol 3.4 · Haybarn 2.0.1rc3 · vgi-lint-check 2.x (unpinned)
+- New TypeScript RDAP worker with IANA bootstrap authority discovery for domains,
+  IP/CIDR networks and ASNs.
+- Typed registration, embedded entities/jCard, event and nameserver readers;
+  per-input error rows and source/cache provenance.
+- Bounded HTTPS client with pinned validated DNS results, origin pacing, retry
+  cooldowns, independent caller deadlines and conditional in-memory caching.
+- Authored HTTP fixtures, unit and real SQL tests across three transports,
+  isolated compiled-artifact verification with stock DuckDB, and an executable
+  traffic-registration tutorial.

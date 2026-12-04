@@ -2,7 +2,7 @@
   "template": "vgi-starter-typescript",
   "lang": "typescript",
   "template_version": "1.4.1",
-  "template_commit": "0000000000000000000000000000000000000000",
+  "template_commit": "0df9d374915bde9ed9608b9cce1952443a203676",
   "post_init": [
     "bun install",
     "bun x biome format --write ."
@@ -13,5 +13,8 @@
   "optional_files": [
     ".github/workflows/nightly.yml",
     ".github/dependabot.yml"
-  ]
+  ],
+  "name": "rdap",
+  "repo": "Query-farm/vgi-rdap",
+  "initialized": "2026-12-04"
 }

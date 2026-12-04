@@ -2,7 +2,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A VGI worker for DuckDB, generated from the Query.Farm VGI starter template.",
+  "description": "Join domains, IP networks and ASNs to authoritative RDAP registration data in DuckDB.",
   "license": "0BSD",
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -11,11 +11,13 @@
   "dependencies": {
     "@query-farm/apache-arrow": "^21.1.1",
     "@query-farm/vgi": "~0.52.0",
-    "@query-farm/vgi-rpc": "^0.30.0"
+    "@query-farm/vgi-rpc": "^0.30.0",
+    "ipaddr.js": "2.5.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.6",
     "@types/bun": "^1.3.0",
     "typescript": "^5.9.0"
-  }
+  },
+  "repository": "github:Query-farm/vgi-rdap"
 }

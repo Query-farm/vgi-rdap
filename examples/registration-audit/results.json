@@ -1,0 +1,90 @@
+{
+  "status": "passed",
+  "executed_at": "2026-12-04T17:05:47.591587+00:00",
+  "engine": "stock DuckDB",
+  "engine_version": "2.0.1",
+  "extension_version": "9773130dde",
+  "extension_repository": "query_farm",
+  "platform": "osx_arm64",
+  "transport": "resident HTTP",
+  "isolated_compiled_artifact": true,
+  "worker_sha256": "fdb561c92bc1cf12c18a35085608d1b34b07535f3267d38d0534048869aff667",
+  "scope": "Authored offline IP traffic and registration records",
+  "results": [
+    {
+      "file": "02_report.sql",
+      "sql": "SELECT r.ip, r.requests, r.network_name, r.country,\n       c.abuse_emails, r.registration_error, c.contact_error\nFROM registrations r\nLEFT JOIN contacts c USING (ip)\nORDER BY r.requests DESC, r.ip;\n",
+      "columns": [
+        "ip",
+        "requests",
+        "network_name",
+        "country",
+        "abuse_emails",
+        "registration_error",
+        "contact_error"
+      ],
+      "rows": [
+        [
+          "192.0.2.1",
+          900,
+          "EXAMPLE-NETWORK",
+          "ZZ",
+          [
+            "abuse@example.test",
+            "security@example.test"
+          ],
+          null,
+          null
+        ],
+        [
+          "192.0.2.200",
+          150,
+          "EXAMPLE-NETWORK",
+          "ZZ",
+          [
+            "abuse@example.test",
+            "security@example.test"
+          ],
+          null,
+          null
+        ],
+        [
+          "198.51.100.10",
+          40,
+          null,
+          null,
+          [],
+          "no_authority",
+          "no_authority"
+        ]
+      ]
+    },
+    {
+      "file": "03_reconcile.sql",
+      "sql": "SELECT (SELECT sum(requests) FROM traffic) AS input_requests,\n       sum(r.requests) AS output_requests,\n       count(*) AS ip_rows,\n       count(*) FILTER (WHERE r.registration_error IS NOT NULL) AS unresolved_ips\nFROM registrations r\nLEFT JOIN contacts c USING (ip);\n",
+      "columns": [
+        "input_requests",
+        "output_requests",
+        "ip_rows",
+        "unresolved_ips"
+      ],
+      "rows": [
+        [
+          1090,
+          1090,
+          3,
+          1
+        ]
+      ]
+    }
+  ],
+  "source_sha256": {
+    "examples/registration-audit/render.py": "81ef87b993a5417fe18cd37315107d307d6445ec84a4bf87108e5c8623ce14d3",
+    "ci/verify-stock.py": "a61463686a91cddfa7f2903749f4afb2c92f6dd9f80f99abd991413856b511bc",
+    "test/mock_api/server.py": "903ef5198c138adef6e00fc98a36566deda3c92c24d3a61160ab8d8f7b3232b2",
+    "examples/registration-audit/00_inputs.sql": "385e48785139f181ed0d465ee7cb77daf8f0c4d3d2644bf2deecbea77abf1f2c",
+    "examples/registration-audit/01_enrich.sql": "d2c69045a684220e5fc4fe8c64610cc67740c801691424daa34d4ae3dc3a2215",
+    "examples/registration-audit/02_report.sql": "cefc6b85e63aa77d4383096bed7c429e5da86e532252260600eab7bcb22a2441",
+    "examples/registration-audit/03_reconcile.sql": "4bb000e13a0d183e4070e21cb449d281738f0d5658789d4604486d12281db1fc"
+  }
+}

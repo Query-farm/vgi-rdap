@@ -49,6 +49,31 @@ jobs:
     uses: Query-farm/vgi-actions/.github/workflows/ts-release.yml@v1
     secrets: inherit
     with:
-      bin: vgi-starter-worker
+      bin: vgi-rdap-worker
       entry: src/worker.ts
       version_check_cmd: ci/check-version.sh
+      bun-version: "1.3.14"
+      include: "README.md,LICENSE,THIRD_PARTY_NOTICES.md,THIRD_PARTY_LICENSES.txt"
+
+  verify:
+    name: Verify released archive (${{ matrix.os }})
+    needs: [release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Resolve release and run stock DuckDB queries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 --with duckdb==2.0.1 python ci/verify-release.py --tag "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-verification-${{ matrix.os }}
+          path: release-verification.json

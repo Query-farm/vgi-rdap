@@ -5,28 +5,32 @@ HAYBARN_VERSION ?= 2.0.1rc3
 # vgi-lint is deliberately not pinned: the gate tracks the current quality bar.
 VGI_LINT        := uvx --prerelease=allow --from 'vgi-lint-check>=2,<3' vgi-lint lint
 LINT_ARGS       ?=
-WORKER          := $(CURDIR)/bin/vgi-starter-worker
+WORKER          := $(CURDIR)/bin/vgi-rdap-worker
 TOOLS           := $(CURDIR)/.tools
 HAYBARN_UNITTEST := $(TOOLS)/bin/haybarn-unittest
 TRANSPORT       ?= stdio
 
 .DEFAULT_GOAL := help
-.PHONY: help build test test-unit test-sql test-sql-all lint lint-explain lint-ai fmt check run run-http debug tools template-diff clean
-# template-only:start
-.PHONY: init
-# template-only:end
+.PHONY: help build compile test-stock test-live example-registration test test-unit test-sql test-sql-all lint lint-explain lint-ai fmt check run run-http debug tools template-diff clean
 
 help: ## List the targets
 	@awk 'BEGIN{FS=":.*## "} /^[a-zA-Z_-]+:.*## /{printf "  %-14s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
 
-# template-only:start
-init: ## Rename this template: make init NAME=weather
-	@test -n "$(NAME)" || { echo "usage: make init NAME=<snake_case_name>"; exit 2; }
-	uv run --no-project python scripts/vgi_template.py init $(NAME)
-# template-only:end
 
 build: ## Install the worker's dependencies into node_modules
 	bun install --frozen-lockfile
+
+compile: build ## Build a standalone executable for the current platform
+	bun build src/worker.ts --compile --outfile dist/vgi-rdap-worker
+
+test-stock: compile ## Verify an isolated compiled artifact with stock DuckDB and authored fixtures
+	uv run --no-project --python 3.12 --with duckdb==2.0.1 python ci/verify-stock.py
+
+test-live: compile ## Check three public resources with stock DuckDB (requires network)
+	uv run --no-project --python 3.12 --with duckdb==2.0.1 python ci/verify-stock.py --mode live
+
+example-registration: compile ## Execute and render the registration-audit tutorial
+	uv run --no-project --python 3.12 --with duckdb==2.0.1 python ci/verify-stock.py --mode tutorial
 
 tools: ## Install the pinned SQL test runner into .tools
 	@test -x $(HAYBARN_UNITTEST) || { uv venv -q $(TOOLS) && uv pip install -q -p $(TOOLS) haybarn-unittest==$(HAYBARN_VERSION); }
@@ -66,7 +70,7 @@ run-http: build ## Serve over HTTP on port 8000
 	$(WORKER) --http --host 127.0.0.1 --port 8000
 
 debug: build tools ## Run one query against the worker with debug logging on stderr
-	@printf "LOAD vgi;\nATTACH 'starter' (TYPE vgi, LOCATION '$(WORKER) --debug');\nSELECT starter.main.greet('debug');\n" \
+	@printf "LOAD vgi;\nATTACH 'rdap' (TYPE vgi, LOCATION '$(WORKER) --debug');\nSELECT rdap.main.classify('AS15169');\n" \
 	  | uvx --from haybarn-cli==$(HAYBARN_VERSION) haybarn -no-agent
 
 template-diff: ## Show upstream template changes since this project was created

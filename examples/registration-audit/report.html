@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join IP traffic to network registrations and abuse contacts in DuckDB</title>
+<meta name="description" content="Use RDAP from DuckDB to enrich IP traffic, collect embedded abuse contacts, keep unknown networks visible, and preserve request totals.">
+<style>
+body{max-width:1120px;margin:48px auto;padding:0 24px;background:#fafbf9;color:#20352e;font:17px/1.65 system-ui,sans-serif}
+h1,h2{line-height:1.2}h1{font-size:42px;max-width:900px}h2{margin-top:40px}a{color:#146175}
+pre{background:#edf2ef;padding:20px;overflow:auto;border-radius:8px;font-size:14px}code{font-size:.9em}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:10px;border-bottom:1px solid #c7d7cf;vertical-align:top}
+th{background:#e8efea}.note{border-left:4px solid #479479;padding:12px 20px;background:#eff5ef}.muted{color:#55665e}
+</style>
+<p class="muted">Query.Farm · Executed SQL tutorial · Worker v0.1.0</p>
+<h1>Join IP traffic to network registrations and abuse contacts in DuckDB</h1>
+<p>An IP address in a log rarely answers the next question: which registry allocation contains it, and does that record publish an abuse contact? RDAP supplies structured registration data, but the query first needs the right registry, then nested entities and repeated jCard fields have to become useful SQL values.</p>
+<p>The TypeScript VGI worker discovers the authority through IANA bootstrap data and exposes typed records to DuckDB. This example aggregates traffic before making lookups, collects contact emails into arrays, and reconciles the final counts.</p>
+<p class="note"><strong>1,090 requests go in; 1,090 come out.</strong> Two IPs have synthetic network registrations with two abuse emails each. A third has no authority in the fixture and remains visible. All addresses, counts and contacts here are authored test data. These are not measurements of real traffic.</p>
+<h2>Start with distinct IPs</h2>
+<p>The input has four log rows and three distinct IPs. Aggregate first so hundreds of requests from the same IP do not become hundreds of registration lookups. For real data, replace the inline rows with your log table or Parquet files.</p>
+<pre><code>-- Authored documentation addresses and counts, not observed traffic.
+CREATE TEMP TABLE traffic AS
+SELECT ip, sum(requests)::BIGINT AS requests
+FROM (VALUES
+  (&#x27;192.0.2.1&#x27;, 500),
+  (&#x27;192.0.2.1&#x27;, 400),
+  (&#x27;192.0.2.200&#x27;, 150),
+  (&#x27;198.51.100.10&#x27;, 40)
+) logs(ip, requests)
+GROUP BY ip;
+</code></pre>
+<h2>Keep one observation per IP</h2>
+<p><code>lookup</code> returns a typed record or an error row. <code>entities</code> expands embedded entities, including nested abuse contacts. It preserves every embedded email in an array. Collect those arrays before joining traffic counts; expanding each email into a row would multiply the counts.</p>
+<pre><code>-- Enrich distinct IPs after aggregating traffic. Keep observations for reuse.
+CREATE TEMP TABLE registrations AS
+SELECT t.ip, t.requests, r.network_name, r.country, r.source_url,
+       r.fetched_at, r.error AS registration_error
+FROM traffic t, rdap.main.lookup(t.ip) r;
+
+-- Collapse all embedded abuse contacts to one row per IP before joining counts.
+CREATE TEMP TABLE contacts AS
+SELECT t.ip,
+       coalesce(
+         list_sort(list_distinct(flatten(
+           list(e.emails) FILTER (WHERE list_contains(e.roles, &#x27;abuse&#x27;))
+         ))), []::VARCHAR[]
+       ) AS abuse_emails,
+       max(e.error) AS contact_error
+FROM traffic t
+LEFT JOIN LATERAL rdap.main.entities(t.ip) e ON true
+GROUP BY t.ip;
+</code></pre>
+<p>These temporary tables make the rest of the analysis reuse the same observations. A resident worker also shares its bounded response cache between the record and entity projections. It does not fetch additional entity links; an empty list means no embedded email was available in this response.</p>
+<h2>Keep the unknown network in the result</h2>
+<pre><code>SELECT r.ip, r.requests, r.network_name, r.country,
+       c.abuse_emails, r.registration_error, c.contact_error
+FROM registrations r
+LEFT JOIN contacts c USING (ip)
+ORDER BY r.requests DESC, r.ip;
+</code></pre>
+<div class="scroll"><table><thead><tr><th>ip</th><th>requests</th><th>network_name</th><th>country</th><th>abuse_emails</th><th>registration_error</th><th>contact_error</th></tr></thead><tbody><tr><td>192.0.2.1</td><td>900</td><td>EXAMPLE-NETWORK</td><td>ZZ</td><td>[&quot;abuse@example.test&quot;, &quot;security@example.test&quot;]</td><td>NULL</td><td>NULL</td></tr><tr><td>192.0.2.200</td><td>150</td><td>EXAMPLE-NETWORK</td><td>ZZ</td><td>[&quot;abuse@example.test&quot;, &quot;security@example.test&quot;]</td><td>NULL</td><td>NULL</td></tr><tr><td>198.51.100.10</td><td>40</td><td>NULL</td><td>NULL</td><td>[]</td><td>no_authority</td><td>no_authority</td></tr></tbody></table></div>
+<p>The unresolved IP keeps its 40 requests and its <code>no_authority</code> error. The other rows each contain two contact addresses, yet retain 900 and 150 requests. <code>ZZ</code> is a fixture country value; a registry country field is not IP geolocation. Registration data alone does not establish who generated traffic or whether it was abusive.</p>
+<h2>Reconcile before using the output</h2>
+<pre><code>SELECT (SELECT sum(requests) FROM traffic) AS input_requests,
+       sum(r.requests) AS output_requests,
+       count(*) AS ip_rows,
+       count(*) FILTER (WHERE r.registration_error IS NOT NULL) AS unresolved_ips
+FROM registrations r
+LEFT JOIN contacts c USING (ip);
+</code></pre>
+<div class="scroll"><table><thead><tr><th>input_requests</th><th>output_requests</th><th>ip_rows</th><th>unresolved_ips</th></tr></thead><tbody><tr><td>1090</td><td>1090</td><td>3</td><td>1</td></tr></tbody></table></div>
+<p>The total matches, three IP rows survive, and one lookup remains unresolved. For further investigation, the materialized registration table retains <code>source_url</code> and <code>fetched_at</code>. The worker also exposes response status, bootstrap freshness, cache state and explicit redaction markers. Missing contact data must not be interpreted as proof that a registry has no contact.</p>
+<h2>Run it locally</h2>
+<pre><code>make example-registration</code></pre>
+<p>The command compiles the worker, copies the executable outside the checkout, starts a loopback fixture and a resident HTTP worker, executes these SQL files with stock DuckDB, checks both tables, then regenerates this page. Initial dependency and extension installation uses the network; registration data for this tutorial stays local. See <a href="README.md">the example instructions</a> and <a href="../../README.md">worker setup and limits</a>.</p>
+<p>For real registrations, attach the worker with <code>launch:</code> or run one resident HTTP process. Default limits are one request per second per registry origin, four HTTP requests in flight across origins, and 1,000 uncached resource lookups per process. Cache state and those limits are local to a process. Deduplicate and materialize before enriching a large table, and follow the serving registry's usage terms.</p>
+<p class="muted">Executed 2026-12-04T17:05:47.591587+00:00 · stock DuckDB 2.0.1 · VGI 9773130dde. <a href="results.json">Captured results and source hashes</a>.</p>
+</html>

@@ -1,0 +1,129 @@
+# name: test/sql/rdap.test
+# description: Typed registration results and correlated fan-out against an offline RDAP fixture
+# group: [rdap]
+
+require vgi
+
+require-env RDAP_WORKER
+
+require-env RDAP_MOCK_API
+
+require-env RDAP_TRANSPORT
+
+statement ok
+ATTACH 'rdap' (TYPE vgi, LOCATION '{RDAP_WORKER}');
+
+query TTT
+SELECT rdap.main.classify('BÜCHER.de.').normalized, rdap.main.classify('AS64512').object_class, rdap.main.classify('192.0.2.129/24').normalized;
+----
+xn--bcher-kva.de	autnum	192.0.2.0/24
+
+query TT
+SELECT rdap.main.classify(NULL) IS NULL, rdap.main.classify('https://example.com').valid;
+----
+true	false
+
+query I
+SELECT count(*) FROM (SELECT rdap.main.classify('AS' || i).normalized AS n FROM range(5000) t(i)) WHERE n IS NOT NULL;
+----
+5000
+
+statement ok
+CREATE TEMP TABLE registration AS SELECT * FROM rdap.main.lookup('healthy.test');
+
+query TTTTT
+SELECT ldh_name, registration_ts::VARCHAR, last_changed_ts::VARCHAR, expiration_ts::VARCHAR, error FROM registration;
+----
+healthy.test	2020-01-02 03:04:05.123456+00	2026-06-01 00:00:00+00	2027-01-02 03:04:05+00	NULL
+
+query TTTT
+SELECT authority_url = '{RDAP_MOCK_API}/rdap/', source_url = '{RDAP_MOCK_API}/rdap/domain/healthy.test', fetched_at IS NOT NULL, bootstrap_stale FROM registration;
+----
+true	true	true	false
+
+# All transports normalize to one identity. Resident transports also share a
+# single fetched body; stdio may launch isolated processes for correlated calls.
+query III
+SELECT count(*), count(DISTINCT r.normalized_query),
+       CASE WHEN '{RDAP_TRANSPORT}' = 'stdio' THEN count(DISTINCT r.source_url)
+            ELSE count(DISTINCT r.fetched_at) END
+FROM (VALUES ('cache-sql.test'), ('CACHE-SQL.TEST.')) t(q), rdap.main.lookup(t.q) r;
+----
+2	1	1
+
+query TTT
+SELECT network_name, start_address, end_address FROM rdap.main.lookup('192.0.2.1');
+----
+EXAMPLE-NETWORK	192.0.2.0	192.0.2.255
+
+query ITT
+SELECT asn_start, typeof(asn_start), object_class FROM rdap.main.lookup('4294967295');
+----
+4294967295	BIGINT	autnum
+
+# Per-row table arguments preserve the source row through child fan-out.
+query TTI
+SELECT t.id, e.entity_handle, len(e.emails)
+FROM (VALUES ('one', '192.0.2.1'), ('two', 'healthy.test')) t(id, resource),
+     rdap.main.entities(t.resource) e
+WHERE list_contains(e.roles, 'abuse') ORDER BY t.id, e.entity_handle;
+----
+one	ABUSE-EXAMPLE	2
+two	ABUSE-EXAMPLE	2
+
+query TTIT
+SELECT entity_handle, parent_handle, depth, emails[2] FROM rdap.main.entities('healthy.test') WHERE list_contains(roles, 'abuse');
+----
+ABUSE-EXAMPLE	ORG-EXAMPLE	1	security@example.test
+
+query TTT
+SELECT action, event_ts::VARCHAR, error FROM rdap.main.events('healthy.test') WHERE action = 'registration';
+----
+registration	2020-01-02 03:04:05.123456+00	NULL
+
+query TTT
+SELECT ldh_name, ipv4[1], ipv6[1] FROM rdap.main.nameservers('healthy.test');
+----
+ns1.example.test	192.0.2.53	2001:db8::53
+
+query IT
+SELECT count(*), min(e.entity_handle) FROM (VALUES ('empty.test')) t(q) LEFT JOIN LATERAL rdap.main.entities(t.q) e ON true;
+----
+1	NULL
+
+query I
+SELECT count(*) FROM rdap.main.entities('empty.test');
+----
+0
+
+query TIT
+SELECT q, r.http_status, r.error FROM (VALUES ('missing.test'), ('https://not-a-query.example'), (NULL)) t(q), rdap.main.lookup(t.q) r ORDER BY q NULLS LAST;
+----
+https://not-a-query.example	NULL	invalid_query
+missing.test	404	not_found
+NULL	NULL	null_query
+
+query TTT
+SELECT redaction_declared, full_name, len(emails)::VARCHAR FROM rdap.main.entities('redacted.test');
+----
+true	NULL	0
+
+query IT
+SELECT count(*), min(r.error) FROM range(5000) t(i), rdap.main.lookup('invalid:' || i) r;
+----
+5000	invalid_query
+
+query I
+SELECT count(*) FROM range(0) t(i), rdap.main.lookup(i::VARCHAR) r;
+----
+0
+
+statement error
+SELECT * FROM rdap.main.lookup('healthy.test', timeout_ms := 0);
+----
+<REGEX>:.*
+
+statement error
+SELECT * FROM rdap.main.lookup('healthy.test', ttl_seconds := -1);
+----
+<REGEX>:.*

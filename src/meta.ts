@@ -1,46 +1,29 @@
-/**
- * Discovery metadata: the one file to edit when you rename or extend the worker.
- *
- * DuckDB, coding agents and the `vgi-lint` metadata checker all read these
- * tags. Keep every object documented and `make lint-explain` stays at 100.
- *
- * - Catalog-level tags (title, license, author, links, long description) live in
- *   `CATALOG_TAGS` below.
- * - Every function carries `objectTags(...)`: a title, a category from
- *   `SCHEMA_CATEGORIES`, search keywords, and LLM- and human-facing docs.
- */
-
 import { field, type VgiDataType, type VgiField } from "@query-farm/vgi";
 
-export const CATALOG_NAME = "starter";
+export const CATALOG_NAME = "rdap";
 export const VERSION = "0.1.0";
-
-export const SOURCE_URL = "https://github.com/Query-farm/vgi-starter-typescript";
-
-/**
- * Categories group functions in docs and agent tools. Every object's
- * `vgi.category` must name one of these.
- */
+export const SOURCE_URL = "https://github.com/Query-farm/vgi-rdap";
 export const SCHEMA_CATEGORIES = [
-  { name: "text", title: "Text", description: "Functions that build or transform strings." },
-  { name: "generators", title: "Generators", description: "Table functions that generate rows." },
-  { name: "api", title: "REST APIs", description: "Table functions that read from HTTP APIs." },
+  {
+    name: "validation",
+    title: "Resource validation",
+    description: "Classify domains, IP networks and ASNs without network access.",
+  },
+  {
+    name: "registration",
+    title: "Registration data",
+    description: "Resolve registry records and their embedded contacts, events and nameservers.",
+  },
 ] as const;
-
 export type Category = (typeof SCHEMA_CATEGORIES)[number]["name"];
-
-/** Turn `"a, b, c"` into the JSON array string `vgi.keywords` requires. */
-export function keywordsArray(keywords: string): string {
-  return JSON.stringify(
-    keywords
+export const keywordsArray = (words: string) =>
+  JSON.stringify(
+    words
       .split(",")
-      .map((k) => k.trim())
+      .map((s) => s.trim())
       .filter(Boolean),
   );
-}
-
-/** Build the standard per-object discovery tags. */
-export function objectTags(opts: {
+export function objectTags(options: {
   title: string;
   category: Category;
   keywords: string;
@@ -48,108 +31,58 @@ export function objectTags(opts: {
   docMd: string;
 }): Record<string, string> {
   return {
-    "vgi.title": opts.title,
-    "vgi.category": opts.category,
-    "vgi.keywords": keywordsArray(opts.keywords),
-    "vgi.doc_llm": opts.docLlm,
-    "vgi.doc_md": opts.docMd,
+    "vgi.title": options.title,
+    "vgi.category": options.category,
+    "vgi.keywords": keywordsArray(options.keywords),
+    "vgi.doc_llm": options.docLlm,
+    "vgi.doc_md": options.docMd,
   };
 }
-
-/** Build an Arrow field whose `comment` shows up in DuckDB's `DESCRIBE` and agent tools. */
 export function column(name: string, type: VgiDataType, comment: string, nullable = true): VgiField {
   return field(name, type, nullable, new Map([["comment", comment]]));
 }
-
-export const CATALOG_DOC_LLM =
-  "An example VGI worker generated from the Query.Farm starter template. It shows the three shapes " +
-  "most workers need: a vectorized scalar function with an overload, a deterministic table " +
-  "function with a named default argument, and a table function that pages through a REST API with " +
-  "retries and an optional bearer token taken from a DuckDB secret or an environment variable. " +
-  "Replace them with your own functions; keep the metadata complete so agents can discover and " +
-  "call them.";
-
-export const CATALOG_DOC_MD =
-  "# VGI starter worker\n\n" +
-  "**An example [VGI](https://query.farm/vgi) worker that brings custom functions into DuckDB " +
-  "SQL.** It was generated from the Query.Farm starter template and is meant to be renamed and " +
-  "rewritten: every function here demonstrates one pattern you will reuse, from vectorized scalars " +
-  "and streaming table functions to a REST API reader that retries politely and reads a bearer " +
-  "token from a DuckDB secret or the environment.\n\n" +
-  "The worker speaks [Apache Arrow](https://arrow.apache.org/) to [DuckDB](https://duckdb.org/) " +
-  "over stdin/stdout, a Unix socket, or HTTP, so the same code runs as a local subprocess or a " +
-  "hosted service. See the " +
-  "[VGI documentation](https://query.farm/vgi/docs/) to learn more.";
-
-// The catalog comment is the one-line description directories show: one plain
-// paragraph, no Markdown, no function list. The long overview is CATALOG_DOC_MD.
 export const CATALOG_COMMENT =
-  "An example VGI worker from the Query.Farm starter template that adds a greeting scalar, a " +
-  "sequence generator and a paginated REST API reader to DuckDB SQL. Rename it and replace them " +
-  "with your own functions.";
-
-export const SCHEMA_COMMENT =
-  "The starter template's example functions, one per common worker pattern: a scalar, a table " +
-  "function and a REST API reader.";
-
+  "Current domain, IP network and ASN registration records resolved through IANA RDAP bootstrap, with typed dates, status values, nested contacts, nameservers and source provenance.";
+export const CATALOG_DOC_LLM =
+  "RDAP registration data for DuckDB. Normalize domains, IP/CIDR addresses and ASNs locally, then join rows to current registration data and embedded contacts. Readers accept per-row positional query values and named ttl_seconds/timeout_ms options. Registration output includes provenance, HTTP status, cache state, timestamps and error. IANA bootstrap resolves the authoritative service using longest matching keys. Embedded jCard emails/phones remain lists and nested entities retain parent/depth. Anonymous HTTPS queries use bounded responses, redirects, per-origin pacing and retries; public DNS addresses are validated and pinned before connecting. Only an explicitly configured loopback fixture origin can use local HTTP. Cache and request budget apply per worker process. Missing or redacted identity is unknown, not a risk verdict; registration country is not geolocation. Current records are not historical WHOIS or a bulk registry dataset. See function metadata for failure and cache semantics.";
+export const CATALOG_DOC_MD =
+  "# RDAP registration data in SQL\n\nJoin a domain watchlist or an IP/ASN summary to current registry records without maintaining a WHOIS parsing script. The worker handles IANA authority discovery, typed results, embedded jCard contacts, bounded caching and per-origin pacing.\n\nOffline normalization prepares mixed resource columns for live enrichment; child relations expose embedded contacts, timestamps and name-server records. Failures remain queryable as rows. Preserve absent identity as unknown; `redaction_declared` indicates explicit declarations only.\n\nThe protocol sources are [IANA bootstrap](https://data.iana.org/rdap/), [RFC 9224](https://www.rfc-editor.org/rfc/rfc9224), [RDAP queries, RFC 9082](https://www.rfc-editor.org/rfc/rfc9082), and [RDAP responses, RFC 9083](https://www.rfc-editor.org/rfc/rfc9083). This is current public registration information, not historical WHOIS, geolocation, availability checking or a bulk-data service. Respect each authority's usage terms.";
+export const SCHEMA_COMMENT = "Normalize resource identifiers and join them to current RDAP registration records.";
 export const SCHEMA_DOC_LLM =
-  "The `main` schema holds the starter template's example functions, one per common worker " +
-  "pattern. `greet(name)` and `greet(name, style)` are vectorized scalars: use them inside a " +
-  "projection or predicate, one result per row; `style` is a constant that must be 'casual' or " +
-  "'formal'. `sequence_table(count, step := 1)` is a deterministic table function that returns " +
-  "`count` rows of `(n, squared)`; use it for demos, tests, and as a template for generators. " +
-  "`fetch_items(base_url, page_size := 100)` reads every item from a paginated JSON REST API as " +
-  "`(id, name, category, price)` rows, streaming one page per batch, retrying rate-limited " +
-  "requests, and authenticating with a `starter_api` DuckDB secret or the `STARTER_API_TOKEN` " +
-  "environment variable. Scalars cannot take named arguments; table functions can.";
-
+  "The main schema provides offline normalization and batched registration readers usable with LATERAL joins. NULL/invalid lookup inputs yield an error row. Successful child readers may return no rows; use LEFT JOIN LATERAL to preserve the source relation. ttl_seconds=0 forces revalidation; timeout_ms bounds the entire lookup. All readers share a bounded process-local cache. Materialize results for reproducible analysis.";
 export const SCHEMA_DOC_MD =
-  "## main\n\n" +
-  "The starter template's example functions, one per common worker pattern.\n\n" +
-  "- **Scalars** answer one question per row and slot into a projection or predicate.\n" +
-  "- **Table functions** return sets of rows, streamed to DuckDB in Arrow batches.\n" +
-  "- **REST readers** page through an HTTP API and authenticate with a DuckDB secret.";
-
+  "## main\n\nReaders work on literals and correlated resource columns, returning typed registration data or embedded child records.\n\nNamed options control cache age and deadline. Use `LEFT JOIN LATERAL ... ON true` to retain successful objects with no child records. Missing registration identity remains unknown.";
 export const AGENT_TEST_TASKS = [
-  { name: "formal_greeting", prompt: "Using the starter worker, greet the name 'Grace' formally." },
   {
-    name: "sum_of_squares",
-    prompt:
-      "Using the starter worker, what is the sum of the squared column for the first 10 rows " +
-      "of the sequence with the default step?",
+    name: "normalize_asn",
+    prompt: "Use the rdap worker to normalize AS15169. Return its normalized value as normalized.",
   },
-  {
-    name: "stepped_sequence",
-    prompt: "List the n values of a 4-row sequence that steps by 5, in ascending order.",
-  },
-  {
-    name: "items_per_category",
-    prompt:
-      "The items API is running at https://vgi-starter-api.query-farm.services/v1. How many items does it have in each category?",
-  },
+  ...["lookup", "entities", "events", "nameservers"].map((name) => ({
+    name: `invalid_${name}`,
+    prompt: `Use rdap.main.${name} to diagnose the input https://not-a-query.example. Return the error column. Do not fetch a real resource.`,
+  })),
 ];
-
 export const CATALOG_TAGS: Record<string, string> = {
-  "vgi.title": "VGI Starter Worker",
-  "vgi.subtitle": "Example DuckDB functions to rename and replace: a scalar, a table function and a REST API reader.",
+  "vgi.title": "RDAP Registration Data",
+  "vgi.subtitle": "Join domains, IPs and ASNs to registry records, embedded contacts and registration events.",
   "vgi.doc_llm": CATALOG_DOC_LLM,
   "vgi.doc_md": CATALOG_DOC_MD,
   "vgi.source_url": SOURCE_URL,
   "vgi.icon_url": "https://query.farm/media-kit/products/vgi/vgi-logo.png",
   "vgi.license": "0BSD",
   "vgi.author": "Query.Farm",
-  "vgi.copyright": "Copyright 2026 Query.Farm LLC",
-  "vgi.keywords": keywordsArray("vgi, duckdb, starter template, example worker, rest api, table function"),
+  "vgi.copyright": "Copyright 2026 Query Farm LLC",
+  "vgi.keywords": keywordsArray(
+    "RDAP, WHOIS, IANA, domain registration, IP network, ASN, abuse contact, registrar, DuckDB",
+  ),
   "vgi.support_contact": `${SOURCE_URL}/issues`,
   "vgi.support_policy_url": `${SOURCE_URL}#support`,
-  // Public analyst tasks for `vgi-lint simulate`; private graders live in vgi-agent-tests.yaml.
   "vgi.agent_test_tasks": JSON.stringify(AGENT_TEST_TASKS),
 };
-
 export const SCHEMA_TAGS: Record<string, string> = {
-  "vgi.title": "Starter Functions",
-  domain: "examples",
-  "vgi.keywords": keywordsArray("greeting, sequence, generator, rest api, pagination"),
+  "vgi.title": "RDAP Functions",
+  domain: "registration",
+  "vgi.keywords": keywordsArray("RDAP, domain, IP, ASN, registration, lookup, jCard"),
   "vgi.doc_llm": SCHEMA_DOC_LLM,
   "vgi.doc_md": SCHEMA_DOC_MD,
   "vgi.categories": JSON.stringify(SCHEMA_CATEGORIES),
