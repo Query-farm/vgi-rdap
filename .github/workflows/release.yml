@@ -58,6 +58,7 @@ jobs:
   verify:
     name: Verify released archive (${{ matrix.os }})
     needs: [release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
