@@ -66,15 +66,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Resolve release and run stock DuckDB queries
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 --with duckdb==2.0.1 python ci/verify-release.py --tag "${{ github.ref_name }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-verification-${{ matrix.os }}
           path: release-verification.json
