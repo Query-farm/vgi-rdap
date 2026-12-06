@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Join domains, IP networks and ASNs to authoritative RDAP registration data in DuckDB.",
